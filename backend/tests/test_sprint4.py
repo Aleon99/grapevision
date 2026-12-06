@@ -124,8 +124,11 @@ def test_hu016_una_version_candidata_mejor_que_la_activa_se_marca_como_mejora(mo
 
 
 def test_hu016_activar_una_version_anterior_funciona_como_mecanismo_de_reversion(monkeypatch):
-    """HU016: activar una versión ya registrada restablece esa versión como activa, sin afectar la API de clasificación (es solo metadata)."""
-    fake_cursor = mock_db_sequence(monkeypatch, main, fetchone_side_effect=[{"id": 1}])
+    """HU016: activar una versión ya registrada la deja como activa y la versión anterior pasa a "anterior"."""
+    monkeypatch.setattr(main, "obtener_modelo", lambda archivo: object())
+    fake_cursor = mock_db_sequence(monkeypatch, main, fetchone_side_effect=[
+        {"id": 1, "nombre_version": "yolov8n-v1-20260713", "archivo_pesos": "best_v1_20260713.pt"},
+    ])
     resp = client.post("/modelo/versiones/1/activar")
     assert resp.status_code == 200
     ejecuciones = [c[0][0] for c in fake_cursor.execute.call_args_list]

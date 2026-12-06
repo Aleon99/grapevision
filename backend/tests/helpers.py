@@ -55,6 +55,15 @@ class FakeYoloModel:
         return [FakeYoloResult(self._boxes)]
 
 
+def usar_modelo_falso(monkeypatch, main, boxes, nombre_version="yolov8n-test"):
+    """Simula que la versión activa es nombre_version y que su modelo devuelve estas cajas."""
+    monkeypatch.setattr(main, "YOLO_AVAILABLE", True)
+    monkeypatch.setattr(main, "version_activa",
+                        lambda: {"id": 1, "nombre": nombre_version, "archivo": "falso.pt"})
+    monkeypatch.setattr(main, "archivo_disponible", lambda archivo: True)
+    monkeypatch.setattr(main, "obtener_modelo", lambda archivo: FakeYoloModel(boxes))
+
+
 def mock_db_sequence(monkeypatch, main, fetchone_side_effect=None, fetchall_return=None):
     """Reemplaza main.get_db() por una conexión falsa que devuelve los valores indicados, y permite inspeccionar las sentencias SQL ejecutadas."""
     fake_cursor = MagicMock()

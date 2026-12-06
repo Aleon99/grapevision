@@ -1,5 +1,5 @@
 import main
-from helpers import FakeBoxes, FakeYoloModel, jpeg_bytes
+from helpers import FakeBoxes, usar_modelo_falso, jpeg_bytes
 
 
 def test_build_result_cat1_aprobado_para_exportacion():
@@ -53,16 +53,14 @@ def test_clasificar_mock_cat2_cuando_color_es_uniforme(monkeypatch):
 
 def test_clasificar_yolo_baja_confianza_es_indeterminado(monkeypatch):
     """Si YOLO detecta algo pero con menos de 50% de confianza, el resultado es indeterminado."""
-    monkeypatch.setattr(main, "YOLO_AVAILABLE", True)
-    monkeypatch.setattr(main, "yolo_model", FakeYoloModel(FakeBoxes(conf=[0.3], cls=[0], xyxy=[[0, 0, 10, 10]])))
+    usar_modelo_falso(monkeypatch, main, FakeBoxes(conf=[0.3], cls=[0], xyxy=[[0, 0, 10, 10]]))
     resultado = main.clasificar_imagen(jpeg_bytes())
     assert resultado["indeterminado"] is True
 
 
 def test_clasificar_yolo_clase_0_es_cat1(monkeypatch):
     """YOLO detectando la clase 0 con alta confianza se traduce en CAT1 aprobado."""
-    monkeypatch.setattr(main, "YOLO_AVAILABLE", True)
-    monkeypatch.setattr(main, "yolo_model", FakeYoloModel(FakeBoxes(conf=[0.9], cls=[0], xyxy=[[0, 0, 10, 10]])))
+    usar_modelo_falso(monkeypatch, main, FakeBoxes(conf=[0.9], cls=[0], xyxy=[[0, 0, 10, 10]]))
     resultado = main.clasificar_imagen(jpeg_bytes())
     assert resultado["categoria_key"] == "cat1"
     assert resultado["aprobado_exportacion"] is True
@@ -70,8 +68,7 @@ def test_clasificar_yolo_clase_0_es_cat1(monkeypatch):
 
 def test_clasificar_yolo_clase_1_es_cat2(monkeypatch):
     """YOLO detectando la clase 1 con alta confianza se traduce en CAT2 no aprobado."""
-    monkeypatch.setattr(main, "YOLO_AVAILABLE", True)
-    monkeypatch.setattr(main, "yolo_model", FakeYoloModel(FakeBoxes(conf=[0.9], cls=[1], xyxy=[[0, 0, 10, 10]])))
+    usar_modelo_falso(monkeypatch, main, FakeBoxes(conf=[0.9], cls=[1], xyxy=[[0, 0, 10, 10]]))
     resultado = main.clasificar_imagen(jpeg_bytes())
     assert resultado["categoria_key"] == "cat2"
     assert resultado["aprobado_exportacion"] is False
@@ -79,7 +76,6 @@ def test_clasificar_yolo_clase_1_es_cat2(monkeypatch):
 
 def test_clasificar_yolo_sin_detecciones_es_indeterminado(monkeypatch):
     """Si YOLO no detecta ninguna uva en la imagen, el resultado es indeterminado."""
-    monkeypatch.setattr(main, "YOLO_AVAILABLE", True)
-    monkeypatch.setattr(main, "yolo_model", FakeYoloModel(FakeBoxes(conf=[], cls=[], xyxy=[])))
+    usar_modelo_falso(monkeypatch, main, FakeBoxes(conf=[], cls=[], xyxy=[]))
     resultado = main.clasificar_imagen(jpeg_bytes())
     assert resultado["indeterminado"] is True

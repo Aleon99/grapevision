@@ -48,7 +48,7 @@ La salida usa `pytest-spec` (ver `pytest.ini`), que muestra cada test con su des
 
 ## Despliegue
 
-El backend no se compila: es una API en Python que se despliega como **contenedor Docker**. El artefacto de despliegue del backend es [`backend/Dockerfile`](backend/Dockerfile), que construye una imagen con Python 3.11, PyTorch CPU, las dependencias de `requirements.txt` y el modelo `best.pt`, y arranca la API con `uvicorn` en el puerto 8000.
+El backend no se compila: es una API en Python que se despliega como **contenedor Docker**. El artefacto de despliegue del backend es [`backend/Dockerfile`](backend/Dockerfile), que construye una imagen con Python 3.11, PyTorch CPU, las dependencias de `requirements.txt` y los modelos de `backend/modelos/`, y arranca la API con `uvicorn` en el puerto 8000.
 
 El frontend sí se compila: `npm run build` genera en `frontend/dist/` los archivos estáticos que se publican en Vercel.
 

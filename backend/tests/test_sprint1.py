@@ -4,7 +4,7 @@ import psycopg2
 from fastapi.testclient import TestClient
 
 import main
-from helpers import FakeBoxes, FakeGcsClient, FakeYoloModel, jpeg_bytes, mock_db_sequence
+from helpers import FakeBoxes, FakeGcsClient, usar_modelo_falso, jpeg_bytes, mock_db_sequence
 
 client = TestClient(main.app)
 
@@ -86,8 +86,7 @@ def test_hu004_almacena_la_imagen_en_la_nube_y_su_url_queda_vinculada_a_la_clasi
 
 def test_hu005_procesa_la_imagen_con_el_modelo_entrenado_y_le_asigna_una_categoria(monkeypatch):
     """HU005: la imagen se procesa con el modelo YOLOv8 entrenado, que determina la categoría a partir de su propia detección."""
-    monkeypatch.setattr(main, "YOLO_AVAILABLE", True)
-    monkeypatch.setattr(main, "yolo_model", FakeYoloModel(FakeBoxes(conf=[0.91], cls=[0], xyxy=[[0, 0, 40, 40]])))
+    usar_modelo_falso(monkeypatch, main, FakeBoxes(conf=[0.91], cls=[0], xyxy=[[0, 0, 40, 40]]))
     monkeypatch.setattr(main, "GCS_AVAILABLE", False)
 
     resultado = main.clasificar_imagen(jpeg_bytes())
@@ -98,8 +97,7 @@ def test_hu005_procesa_la_imagen_con_el_modelo_entrenado_y_le_asigna_una_categor
 
 def test_hu007_muestra_el_porcentaje_de_confianza_de_la_clasificacion(monkeypatch):
     """HU007: el resultado mostrado al operario incluye el porcentaje de confianza con el que el modelo clasificó la imagen."""
-    monkeypatch.setattr(main, "YOLO_AVAILABLE", True)
-    monkeypatch.setattr(main, "yolo_model", FakeYoloModel(FakeBoxes(conf=[0.867], cls=[1], xyxy=[[0, 0, 40, 40]])))
+    usar_modelo_falso(monkeypatch, main, FakeBoxes(conf=[0.867], cls=[1], xyxy=[[0, 0, 40, 40]]))
     monkeypatch.setattr(main, "GCS_AVAILABLE", False)
 
     resultado = main.clasificar_imagen(jpeg_bytes())
@@ -110,8 +108,7 @@ def test_hu007_muestra_el_porcentaje_de_confianza_de_la_clasificacion(monkeypatc
 
 def test_hu008_reprocesa_la_imagen_cuando_la_deteccion_no_es_confiable(monkeypatch):
     """HU008: si la confianza de la detección es menor al mínimo aceptado, no se fuerza CAT1/CAT2 y queda indeterminada para reprocesarse."""
-    monkeypatch.setattr(main, "YOLO_AVAILABLE", True)
-    monkeypatch.setattr(main, "yolo_model", FakeYoloModel(FakeBoxes(conf=[0.3], cls=[0], xyxy=[[0, 0, 10, 10]])))
+    usar_modelo_falso(monkeypatch, main, FakeBoxes(conf=[0.3], cls=[0], xyxy=[[0, 0, 10, 10]]))
 
     resultado = main.clasificar_imagen(jpeg_bytes())
 

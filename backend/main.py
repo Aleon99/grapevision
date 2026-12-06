@@ -2,7 +2,7 @@ from fastapi import FastAPI, File, UploadFile, HTTPException, Header, Depends, R
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 from typing import Optional
-import io, json, random, os, base64, uuid
+import io, json, random, os, base64, uuid, threading, time
 from datetime import datetime, timezone, timedelta
 from dotenv import load_dotenv
 import jwt, bcrypt
@@ -37,13 +37,15 @@ except ImportError:
 
 try:
     from ultralytics import YOLO
-    MODEL_PATH = os.path.join(os.path.dirname(__file__), "best.pt")
-    yolo_model = YOLO(MODEL_PATH)
     YOLO_AVAILABLE = True
-    print(f"✅ Modelo YOLOv8 cargado: {MODEL_PATH}")
 except Exception as e:
     YOLO_AVAILABLE = False
     print(f"⚠️  YOLOv8 no disponible: {e}")
+
+MODELOS_DIR = os.path.join(os.path.dirname(__file__), "modelos")
+ARCHIVO_V1 = "best_v1_20260713.pt"
+ARCHIVO_MODELO_POR_DEFECTO = os.environ.get("MODELO_POR_DEFECTO", ARCHIVO_V1)
+CACHE_VERSION_SEGUNDOS = 30
 
 # Base de datos
 import psycopg2
@@ -130,6 +132,10 @@ def init_db():
             veredicto           TEXT,
             notas               TEXT
         );
+
+        ALTER TABLE modelo_versiones ADD COLUMN IF NOT EXISTS archivo_pesos TEXT;
+        ALTER TABLE clasificaciones ADD COLUMN IF NOT EXISTS modelo_version TEXT;
+        ALTER TABLE validaciones ADD COLUMN IF NOT EXISTS modelo_version TEXT;
     """)
     conn.commit()
 
@@ -145,17 +151,21 @@ def init_db():
                 ON CONFLICT (username) DO NOTHING""", (username, pw_hash, rol, nombre))
         conn.commit()
 
-    # Versión inicial del modelo (best.pt)
+    # Versión inicial del modelo
     cur.execute("SELECT COUNT(*) as n FROM modelo_versiones")
     if cur.fetchone()["n"] == 0:
         cur.execute("""INSERT INTO modelo_versiones
-            (nombre_version, fecha_registro, dataset_manifiesto, precision_pct, recall_pct, map50_pct, map50_95_pct, estado, veredicto, notas)
-            VALUES (%s,%s,%s,%s,%s,%s,%s,'activo',%s,%s)""",
+            (nombre_version, fecha_registro, dataset_manifiesto, precision_pct, recall_pct, map50_pct, map50_95_pct, estado, veredicto, notas, archivo_pesos)
+            VALUES (%s,%s,%s,%s,%s,%s,%s,'activo',%s,%s,%s)""",
             ("yolov8n-v1-20260713", "2026-07-13 00:00:00",
              "Fine-tuning de YOLOv8n sobre imágenes propias de racimos, mejor punto de validación en la época 33.",
              85.9, 99.1, 99.5, 87.4, "base",
-             "Versión actualmente desplegada en producción (backend/best.pt)."))
+             "Primera versión desplegada en producción.", ARCHIVO_V1))
         conn.commit()
+
+    cur.execute("""UPDATE modelo_versiones SET archivo_pesos = %s
+        WHERE nombre_version = 'yolov8n-v1-20260713' AND archivo_pesos IS NULL""", (ARCHIVO_V1,))
+    conn.commit()
 
     cur.close()
     conn.close()
@@ -165,6 +175,53 @@ try:
     print("✅ Supabase conectado y tablas listas")
 except Exception as e:
     print(f"⚠️  Error conectando a Supabase: {e}")
+
+# Modelos: uno por archivo de pesos, cargado una sola vez por instancia
+_modelos_cargados = {}
+_lock_modelos = threading.Lock()
+_cache_version = {"valor": None, "ts": 0.0}
+
+def archivo_disponible(archivo) -> bool:
+    return (bool(archivo) and os.path.basename(archivo) == archivo and archivo.endswith(".pt")
+            and os.path.isfile(os.path.join(MODELOS_DIR, archivo)))
+
+def obtener_modelo(archivo: str):
+    with _lock_modelos:
+        if archivo not in _modelos_cargados:
+            _modelos_cargados[archivo] = YOLO(os.path.join(MODELOS_DIR, archivo))
+            print(f"✅ Modelo cargado: {archivo}")
+        return _modelos_cargados[archivo]
+
+def version_activa() -> dict:
+    """Lee la versión activa de la base. El caché corto hace que todas las instancias
+    de Cloud Run adopten un cambio de versión en a lo sumo CACHE_VERSION_SEGUNDOS."""
+    ahora = time.monotonic()
+    if _cache_version["valor"] and ahora - _cache_version["ts"] < CACHE_VERSION_SEGUNDOS:
+        return _cache_version["valor"]
+    try:
+        conn = get_db(); cur = conn.cursor()
+        cur.execute("""SELECT id, nombre_version, archivo_pesos FROM modelo_versiones
+            WHERE estado='activo' ORDER BY id DESC LIMIT 1""")
+        row = cur.fetchone(); cur.close(); conn.close()
+        if row:
+            valor = {"id": row["id"], "nombre": row["nombre_version"],
+                     "archivo": row["archivo_pesos"] or ARCHIVO_MODELO_POR_DEFECTO}
+        else:
+            valor = {"id": None, "nombre": None, "archivo": ARCHIVO_MODELO_POR_DEFECTO}
+    except Exception as e:
+        print(f"⚠️  No se pudo leer la versión activa: {e}")
+        valor = _cache_version["valor"] or {"id": None, "nombre": None, "archivo": ARCHIVO_MODELO_POR_DEFECTO}
+    _cache_version.update(valor=valor, ts=ahora)
+    return valor
+
+# Se cargan todos los modelos al arrancar para que cambiar de versión sea inmediato
+if YOLO_AVAILABLE and os.path.isdir(MODELOS_DIR):
+    for _archivo in sorted(os.listdir(MODELOS_DIR)):
+        if archivo_disponible(_archivo):
+            try:
+                obtener_modelo(_archivo)
+            except Exception as e:
+                print(f"⚠️  No se pudo precargar {_archivo}: {e}")
 
 app = FastAPI(title="GrapeVision API", version="1.0.0")
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
@@ -190,6 +247,7 @@ class ModeloVersionIn(BaseModel):
     map50_pct: float
     map50_95_pct: float
     notas: Optional[str] = ""
+    archivo_pesos: Optional[str] = None
 
 # Autenticación
 def get_current_user(authorization: str = Header(None)):
@@ -331,9 +389,14 @@ def dibujar_box_sintetico(image_bytes: bytes, categoria: str, confianza: float):
 # Clasificación
 def clasificar_imagen(image_bytes: bytes, content_type: str = "image/jpeg") -> dict:
     if YOLO_AVAILABLE:
+        version = version_activa()
+        if not archivo_disponible(version["archivo"]):
+            raise HTTPException(503, f"El archivo de pesos del modelo activo ({version['archivo']}) no está disponible en el servidor.")
+        nombre_version = version["nombre"]
         try:
+            modelo = obtener_modelo(version["archivo"])
             img_pil = ImageOps.exif_transpose(Image.open(io.BytesIO(image_bytes))).convert("RGB")
-            results = yolo_model.predict(img_pil, conf=0.25, imgsz=640, verbose=False)
+            results = modelo.predict(img_pil, conf=0.25, imgsz=640, verbose=False)
             boxes_r = results[0].boxes
             if len(boxes_r) > 0:
                 best_idx  = int(boxes_r.conf.argmax())
@@ -343,18 +406,18 @@ def clasificar_imagen(image_bytes: bytes, content_type: str = "image/jpeg") -> d
 
                 if confianza < CONFIANZA_MINIMA:
                     imagen_anotada = dibujar_box(image_bytes, all_boxes, "indeterminado", confianza)
-                    return _build_result_indeterminado(confianza, imagen_anotada)
+                    return _build_result_indeterminado(confianza, imagen_anotada, nombre_version)
 
                 categoria = "cat1" if clase_idx == 0 else "cat2"
                 imagen_anotada = dibujar_box(image_bytes, all_boxes, categoria, confianza)
                 imagen_url = subir_imagen(image_bytes, content_type)
-                return _build_result("Timpson", categoria, confianza, imagen_anotada, imagen_url)
+                return _build_result("Timpson", categoria, confianza, imagen_anotada, imagen_url, nombre_version)
 
             print("YOLOv8: sin detecciones")
-            return _build_result_indeterminado()
+            return _build_result_indeterminado(modelo_version=nombre_version)
         except Exception as e:
             print(f"Error YOLO: {e}")
-            return _build_result_indeterminado()
+            return _build_result_indeterminado(modelo_version=nombre_version)
 
     seed = len(image_bytes) % 1000
     categoria = "cat1"; confianza = 0.918
@@ -372,7 +435,7 @@ def clasificar_imagen(image_bytes: bytes, content_type: str = "image/jpeg") -> d
     imagen_url = subir_imagen(image_bytes, content_type)
     return _build_result("Timpson", categoria, confianza, imagen_anotada, imagen_url)
 
-def _build_result(variedad, categoria, confianza, imagen_anotada=None, imagen_url=""):
+def _build_result(variedad, categoria, confianza, imagen_anotada=None, imagen_url="", modelo_version=None):
     num = "1" if categoria=="cat1" else "2"
     return {
         "variedad": variedad,
@@ -387,9 +450,10 @@ def _build_result(variedad, categoria, confianza, imagen_anotada=None, imagen_ur
         "norma": "Codex Alimentarius / NTP 011.012",
         "imagen_anotada": imagen_anotada,
         "imagen_url": imagen_url,
+        "modelo_version": modelo_version,
     }
 
-def _build_result_indeterminado(confianza=None, imagen_anotada=None):
+def _build_result_indeterminado(confianza=None, imagen_anotada=None, modelo_version=None):
     return {
         "variedad": "Timpson",
         "categoria": "INDETERMINADO",
@@ -403,13 +467,16 @@ def _build_result_indeterminado(confianza=None, imagen_anotada=None):
         "norma": "Codex Alimentarius / NTP 011.012",
         "imagen_anotada": imagen_anotada,
         "indeterminado": True,
+        "modelo_version": modelo_version,
         "mensaje": "No se pudo determinar la categoría con suficiente confianza. Vuelve a intentarlo o usa otra imagen.",
     }
 
 # Endpoints
 @app.get("/health")
 def health():
-    return {"status":"ok","yolo":YOLO_AVAILABLE,"opencv":CV2_AVAILABLE}
+    version = version_activa()
+    return {"status":"ok","yolo":YOLO_AVAILABLE,"opencv":CV2_AVAILABLE,
+            "modelo_activo":version["nombre"],"archivo_pesos":version["archivo"]}
 
 @app.post("/auth/login")
 def login(data: LoginIn):
@@ -456,12 +523,13 @@ async def predict(file: UploadFile = File(...)):
 @app.post("/clasificaciones", status_code=201)
 def guardar_clasificacion(lote_id:str, variedad:str, categoria:str, confianza:float,
     criterios:str="[]", aprobado:int=0, imagen_nombre:str="", imagen_url:str="",
-    perfil:str="operario", fecha_inspeccion:str=""):
+    perfil:str="operario", fecha_inspeccion:str="", modelo_version:str=""):
     conn = get_db(); cur = conn.cursor()
     cur.execute("""INSERT INTO clasificaciones
-        (lote_id,variedad,categoria,confianza,criterios,aprobado_exportacion,imagen_nombre,imagen_url,perfil,fecha_inspeccion)
-        VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING id""",
-        (lote_id,variedad,categoria,confianza,criterios,aprobado,imagen_nombre,imagen_url,perfil,fecha_inspeccion))
+        (lote_id,variedad,categoria,confianza,criterios,aprobado_exportacion,imagen_nombre,imagen_url,perfil,fecha_inspeccion,modelo_version)
+        VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING id""",
+        (lote_id,variedad,categoria,confianza,criterios,aprobado,imagen_nombre,imagen_url,perfil,fecha_inspeccion,
+         modelo_version or None))
     row_id = cur.fetchone()["id"]
     conn.commit(); cur.close(); conn.close()
     return {"id":row_id,"message":"Clasificación guardada"}
@@ -528,7 +596,7 @@ def listar_para_revision(estado:str="todas", fecha_desde:str="", fecha_hasta:str
     conn = get_db(); cur = conn.cursor()
     cur.execute(f"""
         SELECT c.id, c.lote_id, c.variedad, c.categoria, c.confianza, c.imagen_url,
-               c.fecha_inspeccion, c.created_at,
+               c.fecha_inspeccion, c.created_at, c.modelo_version,
                v.id as validacion_id, v.es_correcta, v.observacion, v.autor
         FROM clasificaciones c
         LEFT JOIN validaciones v ON v.clasificacion_id = c.id
@@ -552,7 +620,7 @@ def listar_para_revision(estado:str="todas", fecha_desde:str="", fecha_hasta:str
 @app.post("/validaciones/feedback", status_code=201)
 def guardar_feedback(data: FeedbackIn, current_user: dict = Depends(require_role("supervisor"))):
     conn = get_db(); cur = conn.cursor()
-    cur.execute("SELECT categoria, confianza, lote_id FROM clasificaciones WHERE id = %s", (data.clasificacion_id,))
+    cur.execute("SELECT categoria, confianza, lote_id, modelo_version FROM clasificaciones WHERE id = %s", (data.clasificacion_id,))
     clasificacion = cur.fetchone()
     if not clasificacion:
         cur.close(); conn.close()
@@ -561,14 +629,17 @@ def guardar_feedback(data: FeedbackIn, current_user: dict = Depends(require_role
     cur.execute("SELECT id FROM validaciones WHERE clasificacion_id = %s", (data.clasificacion_id,))
     existente = cur.fetchone()
     if existente:
-        cur.execute("""UPDATE validaciones SET es_correcta=%s, observacion=%s, autor=%s WHERE id=%s RETURNING id""",
-            (data.es_correcta, data.observacion, current_user["username"], existente["id"]))
+        cur.execute("""UPDATE validaciones SET es_correcta=%s, observacion=%s, autor=%s, modelo_version=%s
+            WHERE id=%s RETURNING id""",
+            (data.es_correcta, data.observacion, current_user["username"], clasificacion.get("modelo_version"),
+             existente["id"]))
     else:
         cur.execute("""INSERT INTO validaciones
-            (lote_id, categoria_modelo, es_correcta, observacion, confianza, clasificacion_id, autor)
-            VALUES (%s,%s,%s,%s,%s,%s,%s) RETURNING id""",
+            (lote_id, categoria_modelo, es_correcta, observacion, confianza, clasificacion_id, autor, modelo_version)
+            VALUES (%s,%s,%s,%s,%s,%s,%s,%s) RETURNING id""",
             (clasificacion["lote_id"], clasificacion["categoria"], data.es_correcta,
-             data.observacion, clasificacion["confianza"], data.clasificacion_id, current_user["username"]))
+             data.observacion, clasificacion["confianza"], data.clasificacion_id, current_user["username"],
+             clasificacion.get("modelo_version")))
     row_id = cur.fetchone()["id"]
     conn.commit(); cur.close(); conn.close()
     return {"id":row_id,"message":"Feedback registrado"}
@@ -689,7 +760,7 @@ def exportar_clasificaciones(estado:str="todas", fecha_desde:str="", fecha_hasta
         SELECT c.id, c.lote_id,
                (SELECT campana FROM lotes WHERE lote_id = c.lote_id LIMIT 1) as campana,
                c.variedad, c.categoria, c.confianza,
-               c.fecha_inspeccion, v.id as validacion_id, v.es_correcta, c.created_at
+               c.fecha_inspeccion, v.id as validacion_id, v.es_correcta, c.created_at, c.modelo_version
         FROM clasificaciones c
         LEFT JOIN validaciones v ON v.clasificacion_id = c.id
         WHERE {where_sql}
@@ -697,7 +768,7 @@ def exportar_clasificaciones(estado:str="todas", fecha_desde:str="", fecha_hasta
     """, params)
     rows = cur.fetchall(); cur.close(); conn.close()
 
-    headers = ["id","lote_id","campana","variedad","categoria","confianza","fecha_inspeccion","estado","created_at"]
+    headers = ["id","lote_id","campana","variedad","categoria","confianza","fecha_inspeccion","estado","created_at","modelo_version"]
     wb = Workbook()
     ws = wb.active
     ws.title = "Clasificaciones"
@@ -708,6 +779,7 @@ def exportar_clasificaciones(estado:str="todas", fecha_desde:str="", fecha_hasta
             r["id"], _texto_seguro(r["lote_id"]), _texto_seguro(r["campana"]),
             _texto_seguro(r["variedad"]), _texto_seguro(r["categoria"]), r["confianza"],
             _texto_seguro(r["fecha_inspeccion"]), _texto_seguro(estado_fila), _texto_seguro(r["created_at"]),
+            _texto_seguro(r.get("modelo_version")),
         ])
     for i, h in enumerate(headers, start=1):
         ws.column_dimensions[get_column_letter(i)].width = max(12, len(h) + 2)
@@ -723,6 +795,10 @@ def exportar_clasificaciones(estado:str="todas", fecha_desde:str="", fecha_hasta
 @app.post("/modelo/versiones", status_code=201)
 def registrar_version_modelo(data: ModeloVersionIn, current_user: dict = Depends(require_role("supervisor"))):
     """HU016: registra una versión candidata y la compara con la versión activa."""
+    archivo = (data.archivo_pesos or "").strip() or None
+    if archivo and not archivo_disponible(archivo):
+        raise HTTPException(400, f"No existe el archivo de pesos {archivo} en backend/modelos/.")
+
     conn = get_db(); cur = conn.cursor()
     cur.execute("SELECT map50_95_pct FROM modelo_versiones WHERE estado='activo' ORDER BY id DESC LIMIT 1")
     activa = cur.fetchone()
@@ -737,10 +813,10 @@ def registrar_version_modelo(data: ModeloVersionIn, current_user: dict = Depends
         veredicto = "igual"
 
     cur.execute("""INSERT INTO modelo_versiones
-        (nombre_version, dataset_manifiesto, precision_pct, recall_pct, map50_pct, map50_95_pct, estado, veredicto, notas)
-        VALUES (%s,%s,%s,%s,%s,%s,'candidato',%s,%s) RETURNING id""",
+        (nombre_version, dataset_manifiesto, precision_pct, recall_pct, map50_pct, map50_95_pct, estado, veredicto, notas, archivo_pesos)
+        VALUES (%s,%s,%s,%s,%s,%s,'candidato',%s,%s,%s) RETURNING id""",
         (data.nombre_version, data.dataset_manifiesto, data.precision_pct, data.recall_pct,
-         data.map50_pct, data.map50_95_pct, veredicto, data.notas))
+         data.map50_pct, data.map50_95_pct, veredicto, data.notas, archivo))
     row_id = cur.fetchone()["id"]
     conn.commit(); cur.close(); conn.close()
     return {"id": row_id, "veredicto": veredicto, "message": "Versión candidata registrada"}
@@ -750,20 +826,42 @@ def listar_versiones_modelo():
     conn = get_db(); cur = conn.cursor()
     cur.execute("SELECT * FROM modelo_versiones ORDER BY fecha_registro DESC, id DESC")
     rows = cur.fetchall(); cur.close(); conn.close()
-    return [dict(r) for r in rows]
+    return [{**dict(r), "archivo_disponible": archivo_disponible(r.get("archivo_pesos"))} for r in rows]
+
+@app.get("/modelo/archivos")
+def listar_archivos_modelo(current_user: dict = Depends(require_role("supervisor"))):
+    if not os.path.isdir(MODELOS_DIR):
+        return []
+    return sorted(f for f in os.listdir(MODELOS_DIR) if archivo_disponible(f))
 
 @app.post("/modelo/versiones/{version_id}/activar")
 def activar_version_modelo(version_id: int, current_user: dict = Depends(require_role("supervisor"))):
-    """HU016: activa una versión (también sirve para revertir). No reemplaza best.pt."""
+    """HU016: activa una versión; las nuevas clasificaciones usan su archivo de pesos. También sirve para revertir."""
     conn = get_db(); cur = conn.cursor()
-    cur.execute("SELECT id FROM modelo_versiones WHERE id=%s", (version_id,))
-    if not cur.fetchone():
+    cur.execute("SELECT id, nombre_version, archivo_pesos FROM modelo_versiones WHERE id=%s", (version_id,))
+    version = cur.fetchone()
+    if not version:
         cur.close(); conn.close()
         raise HTTPException(404, "La versión indicada no existe.")
+
+    archivo = version["archivo_pesos"]
+    if not archivo_disponible(archivo):
+        cur.close(); conn.close()
+        detalle = f"el archivo {archivo} no existe en el servidor" if archivo else "no tiene un archivo de pesos asociado"
+        raise HTTPException(409, f"No se puede activar {version['nombre_version']}: {detalle}. La versión activa no cambió.")
+    if YOLO_AVAILABLE:
+        try:
+            obtener_modelo(archivo)
+        except Exception as e:
+            cur.close(); conn.close()
+            raise HTTPException(409, f"No se pudo cargar {archivo} ({e}). La versión activa no cambió.")
+
     cur.execute("UPDATE modelo_versiones SET estado='anterior' WHERE estado='activo'")
     cur.execute("UPDATE modelo_versiones SET estado='activo' WHERE id=%s", (version_id,))
     conn.commit(); cur.close(); conn.close()
-    return {"message": "Versión activada"}
+    _cache_version["ts"] = 0.0
+    return {"message": "Versión activada", "version_activa": version["nombre_version"], "archivo_pesos": archivo,
+            "propagacion_segundos": CACHE_VERSION_SEGUNDOS}
 
 @app.get("/validaciones")
 def listar_validaciones(limit:int=50):

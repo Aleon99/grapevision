@@ -504,7 +504,7 @@ function ResultadoClasificacion({ resultado, loteId, fecha, onGuardar }) {
 
   const handleGuardar = async () => {
     try {
-      await fetch(`${API}/clasificaciones?lote_id=${loteId}&variedad=${resultado.variedad}&categoria=${resultado.categoria_label}&confianza=${resultado.confianza}&aprobado=${esCat1?1:0}&criterios=${encodeURIComponent(JSON.stringify(resultado.criterios_cumplidos))}&imagen_url=${encodeURIComponent(resultado.imagen_url||"")}&fecha_inspeccion=${fecha||""}`, { method:"POST" });
+      await fetch(`${API}/clasificaciones?lote_id=${loteId}&variedad=${resultado.variedad}&categoria=${resultado.categoria_label}&confianza=${resultado.confianza}&aprobado=${esCat1?1:0}&criterios=${encodeURIComponent(JSON.stringify(resultado.criterios_cumplidos))}&imagen_url=${encodeURIComponent(resultado.imagen_url||"")}&fecha_inspeccion=${fecha||""}&modelo_version=${encodeURIComponent(resultado.modelo_version||"")}`, { method:"POST" });
     } catch(_) {}
     setSaved(true);
     setTimeout(() => onGuardar(), 900);
@@ -552,6 +552,11 @@ function ResultadoClasificacion({ resultado, loteId, fecha, onGuardar }) {
           <div style={{ marginTop:8, fontSize:13, color:S.gris2 }}>
             Fecha de inspección: {fecha || "—"}
           </div>
+          {resultado.modelo_version && (
+            <div style={{ marginTop:4, fontSize:13, color:S.gris2 }}>
+              Modelo: <b style={{ color:S.gris1 }}>{resultado.modelo_version}</b>
+            </div>
+          )}
         </div>
         <div style={{ background:S.infoFondo, borderRadius:8, padding:"12px 14px" }}>
           <div style={{ fontSize:13, fontWeight:600, color:S.infoTxt, marginBottom:4 }}>ℹ Resultado confiable</div>
@@ -642,7 +647,8 @@ function Historial({ rows }) {
             <div style={{ fontSize:14, fontWeight:600, color:S.gris1, marginBottom:12 }}>Información del registro seleccionado</div>
             <div style={{ display:"grid", gridTemplateColumns:"1fr 1fr", gap:"8px 24px" }}>
               {[["Lote",s.lote],["Categoría",s.categoria],["Confianza",s.confianza],["Fecha",s.fecha],
-                ["Registrado por","Operario de Calidad en Campo"],["Trazabilidad","lote, imagen, resultado y fecha"]
+                ["Modelo",s.modelo || "Sin registro"],
+                ["Registrado por","Operario de Calidad en Campo"],["Trazabilidad","lote, imagen, resultado, fecha y modelo"]
               ].map(([k,v]) => (
                 <div key={k} style={{ fontSize:13 }}>
                   <div style={{ color:S.gris3, fontSize:11, marginBottom:2 }}>{k}</div>
@@ -755,6 +761,9 @@ function RevisionClasificaciones({ estadoInicial = "todas", titulo = "Revisión 
             </div>
             <div style={{ marginTop:12, fontSize:28, fontWeight:700, color:S.gris1 }}>{seleccionado.categoria}</div>
             <div style={{ fontSize:13, color:S.gris2 }}>Confianza del modelo: {(seleccionado.confianza*100).toFixed(1)} %</div>
+            <div style={{ fontSize:13, color:S.gris2, marginTop:2 }}>
+              Clasificado por: <b style={{ color:S.gris1 }}>{seleccionado.modelo_version || "versión sin registro"}</b>
+            </div>
           </div>
           <div style={card}>
             <div style={{ fontSize:14, fontWeight:600, color:S.gris1, marginBottom:10 }}>Defectos detectados</div>
@@ -848,7 +857,9 @@ function RevisionClasificaciones({ estadoInicial = "todas", titulo = "Revisión 
                   </div>
                   <div style={{ flex:1, minWidth:0 }}>
                     <div style={{ fontSize:13, fontWeight:600, color:S.gris1 }}>{r.lote_id} · {r.categoria}</div>
-                    <div style={{ fontSize:12, color:S.gris3 }}>{r.fecha_inspeccion || "—"} · {(r.confianza*100).toFixed(1)} % confianza</div>
+                    <div style={{ fontSize:12, color:S.gris3 }}>
+                      {r.fecha_inspeccion || "—"} · {(r.confianza*100).toFixed(1)} % confianza · {r.modelo_version || "modelo sin registro"}
+                    </div>
                   </div>
                   <span style={{ padding:"3px 10px", borderRadius:20, fontSize:11, fontWeight:600,
                     background:e.bg, color:e.color, whiteSpace:"nowrap" }}>
@@ -1099,13 +1110,16 @@ const VEREDICTO_INFO = {
 
 function VersionesModelo({ auth }) {
   const [versiones, setVersiones] = useState([]);
+  const [archivos, setArchivos] = useState([]);
   const [loading, setLoading] = useState(true);
   const [form, setForm] = useState({
-    nombre_version:"", dataset_manifiesto:"",
+    nombre_version:"", dataset_manifiesto:"", archivo_pesos:"",
     precision_pct:"", recall_pct:"", map50_pct:"", map50_95_pct:"", notas:"",
   });
   const [guardando, setGuardando] = useState(false);
+  const [activando, setActivando] = useState(null);
   const [error, setError] = useState("");
+  const [aviso, setAviso] = useState("");
   const upd = (k,v) => setForm(f => ({ ...f, [k]:v }));
 
   const cargar = () => {
@@ -1116,16 +1130,27 @@ function VersionesModelo({ auth }) {
       .catch(() => setLoading(false));
   };
   useEffect(cargar, []);
+  useEffect(() => {
+    authFetch(`${API}/modelo/archivos`, auth.token)
+      .then(r => r.ok ? r.json() : [])
+      .then(data => setArchivos(Array.isArray(data) ? data : []))
+      .catch(() => {});
+  }, [auth.token]);
+
+  const leerError = async (res, porDefecto) => {
+    try { return (await res.json()).detail || porDefecto; } catch { return porDefecto; }
+  };
 
   const handleRegistrar = async (e) => {
     e.preventDefault();
-    setError(""); setGuardando(true);
+    setError(""); setAviso(""); setGuardando(true);
     try {
       const res = await authFetch(`${API}/modelo/versiones`, auth.token, {
         method:"POST", headers:{"Content-Type":"application/json"},
         body: JSON.stringify({
           nombre_version: form.nombre_version,
           dataset_manifiesto: form.dataset_manifiesto,
+          archivo_pesos: form.archivo_pesos || null,
           precision_pct: parseFloat(form.precision_pct),
           recall_pct: parseFloat(form.recall_pct),
           map50_pct: parseFloat(form.map50_pct),
@@ -1133,54 +1158,96 @@ function VersionesModelo({ auth }) {
           notas: form.notas,
         }),
       });
-      if (!res.ok) { setError("No se pudo registrar la versión."); return; }
-      setForm({ nombre_version:"", dataset_manifiesto:"", precision_pct:"", recall_pct:"", map50_pct:"", map50_95_pct:"", notas:"" });
+      if (!res.ok) { setError(await leerError(res, "No se pudo registrar la versión.")); return; }
+      setForm({ nombre_version:"", dataset_manifiesto:"", archivo_pesos:"", precision_pct:"", recall_pct:"", map50_pct:"", map50_95_pct:"", notas:"" });
       cargar();
     } finally { setGuardando(false); }
   };
 
-  const handleActivar = async (id) => {
-    await authFetch(`${API}/modelo/versiones/${id}/activar`, auth.token, { method:"POST" });
-    cargar();
+  const activa = versiones.find(v => v.estado === "activo");
+
+  const handleActivar = async (v) => {
+    const accion = v.estado === "anterior" ? "Revertir a" : "Activar";
+    const ok = window.confirm(
+      `${accion} ${v.nombre_version}?\n\n` +
+      `Las nuevas clasificaciones usarán el archivo ${v.archivo_pesos}` +
+      (activa ? ` en lugar de ${activa.nombre_version}.` : ".") +
+      `\nEl cambio llega a todas las instancias en máximo 30 segundos.`
+    );
+    if (!ok) return;
+    setError(""); setAviso(""); setActivando(v.id);
+    try {
+      const res = await authFetch(`${API}/modelo/versiones/${v.id}/activar`, auth.token, { method:"POST" });
+      if (!res.ok) { setError(await leerError(res, "No se pudo activar la versión.")); return; }
+      const data = await res.json();
+      setAviso(`Versión activa: ${data.version_activa} (${data.archivo_pesos}). Puede tardar hasta ${data.propagacion_segundos} s en aplicarse en todas las instancias.`);
+      cargar();
+    } finally { setActivando(null); }
   };
+
+  const ordenadas = [...versiones].sort((a,b) => (b.estado === "activo") - (a.estado === "activo"));
 
   return (
     <div style={pageWrap}>
       <h2 style={{ margin:"0 0 20px", fontSize:20, fontWeight:700, color:S.gris1 }}>Versiones del Modelo</h2>
       <div style={{ display:"flex", flexDirection:"column", gap:16 }}>
         <div style={{ background:S.infoFondo, borderRadius:8, padding:"12px 14px", fontSize:13, color:S.infoTxt }}>
-          ℹ Registrar o activar una versión es solo un cambio de metadata trazable; no reemplaza el modelo
-          que corre en producción, por eso nunca afecta la clasificación en curso.
+          ℹ La versión activa es la que clasifica las nuevas imágenes. Activar otra versión cambia el modelo en uso;
+          activar una versión anterior sirve para revertir.
         </div>
+        {aviso && (
+          <div style={{ background:S.exito, borderRadius:8, padding:"10px 14px", fontSize:13, color:S.verdeOsc, fontWeight:600 }}>
+            ✓ {aviso}
+          </div>
+        )}
+        {error && (
+          <div style={{ background:S.rojoBg, borderRadius:8, padding:"10px 14px", fontSize:13, color:S.rojoTxt }}>
+            {error}
+          </div>
+        )}
 
         {loading ? (
           <div style={{ textAlign:"center", padding:40, color:S.gris3 }}>Cargando...</div>
         ) : (
           <div style={{ display:"flex", flexDirection:"column", gap:10 }}>
-            {versiones.map(v => {
+            {ordenadas.map(v => {
+              const esActiva = v.estado === "activo";
               const e = ESTADO_MODELO_INFO[v.estado] || ESTADO_MODELO_INFO.anterior;
               const vd = VEREDICTO_INFO[v.veredicto];
+              const metricas = [["Precisión",v.precision_pct],["Recall",v.recall_pct],["mAP50",v.map50_pct],["mAP50-95",v.map50_95_pct]]
+                .filter(([,x]) => x !== null && x !== undefined);
               return (
-                <div key={v.id} style={card}>
-                  <div style={{ display:"flex", justifyContent:"space-between", alignItems:"center" }}>
+                <div key={v.id} style={{ ...card,
+                  ...(esActiva ? { border:`2px solid ${S.verdeOsc}`, background:"#F5FAF7" } : {}) }}>
+                  <div style={{ display:"flex", justifyContent:"space-between", alignItems:"center", gap:8 }}>
                     <span style={{ fontSize:14, fontWeight:600, color:S.gris1 }}>{v.nombre_version}</span>
-                    <span style={{ padding:"3px 10px", borderRadius:20, fontSize:11, fontWeight:600, background:e.bg, color:e.color }}>
-                      {e.label}
+                    <span style={{ padding:"3px 10px", borderRadius:20, fontSize:11, fontWeight:600, background:e.bg, color:e.color, whiteSpace:"nowrap" }}>
+                      {esActiva ? "● En uso" : e.label}
                     </span>
                   </div>
-                  <div style={{ fontSize:12, color:S.gris2, marginTop:6 }}>
-                    Precisión {v.precision_pct}% · Recall {v.recall_pct}% · mAP50 {v.map50_pct}% · mAP50-95 {v.map50_95_pct}%
-                    {vd && <> · <span style={{ color:vd.color, fontWeight:600 }}>{vd.label}</span></>}
+                  {metricas.length > 0 && (
+                    <div style={{ fontSize:12, color:S.gris2, marginTop:6 }}>
+                      {metricas.map(([k,x]) => `${k} ${x}%`).join(" · ")}
+                      {vd && <> · <span style={{ color:vd.color, fontWeight:600 }}>{vd.label}</span></>}
+                    </div>
+                  )}
+                  <div style={{ fontSize:12, marginTop:4, color: v.archivo_disponible ? S.gris3 : S.rojoTxt }}>
+                    Archivo: {v.archivo_pesos || "sin archivo de pesos"}
+                    {v.archivo_pesos && !v.archivo_disponible && " (no está en el servidor)"}
                   </div>
                   {v.dataset_manifiesto && (
                     <div style={{ fontSize:12, color:S.gris3, marginTop:4 }}>{v.dataset_manifiesto}</div>
                   )}
-                  {v.estado !== "activo" && (
-                    <button onClick={() => handleActivar(v.id)} style={{ marginTop:10, height:34, padding:"0 14px",
-                      borderRadius:8, border:`1px solid ${S.verdeOsc}`, background:S.blanco, color:S.verdeOsc,
-                      fontWeight:600, fontSize:12, cursor:"pointer" }}>
-                      Activar esta versión
-                    </button>
+                  {!esActiva && (
+                    v.archivo_disponible ? (
+                      <button onClick={() => handleActivar(v)} disabled={activando !== null}
+                        style={{ marginTop:10, height:34, padding:"0 14px", borderRadius:8, border:`1px solid ${S.verdeOsc}`,
+                          background:S.blanco, color:S.verdeOsc, fontWeight:600, fontSize:12, cursor:"pointer" }}>
+                        {activando === v.id ? "Activando..." : v.estado === "anterior" ? "Activar (revertir)" : "Activar"}
+                      </button>
+                    ) : (
+                      <div style={{ marginTop:8, fontSize:12, color:S.gris3 }}>No se puede activar sin un archivo de pesos disponible.</div>
+                    )
                   )}
                 </div>
               );
@@ -1193,7 +1260,15 @@ function VersionesModelo({ auth }) {
           <div>
             <Label>Nombre de la versión</Label>
             <input value={form.nombre_version} onChange={e => upd("nombre_version", e.target.value)}
-              placeholder="ej. yolov8n-v2" style={{ ...input, marginTop:6 }} required/>
+              placeholder="ej. yolov8n-v2-20261205" style={{ ...input, marginTop:6 }} required/>
+          </div>
+          <div>
+            <Label>Archivo de pesos</Label>
+            <select value={form.archivo_pesos} onChange={e => upd("archivo_pesos", e.target.value)}
+              style={{ ...input, marginTop:6 }}>
+              <option value="">Sin archivo (no se podrá activar)</option>
+              {archivos.map(a => <option key={a} value={a}>{a}</option>)}
+            </select>
           </div>
           <div>
             <Label>Manifiesto del dataset</Label>
@@ -1215,7 +1290,6 @@ function VersionesModelo({ auth }) {
             <input value={form.notas} onChange={e => upd("notas", e.target.value)}
               style={{ ...input, marginTop:6 }}/>
           </div>
-          {error && <div style={{ fontSize:12, color:S.rojoTxt }}>{error}</div>}
           <button type="submit" disabled={guardando} style={btn()}>
             {guardando ? "Registrando..." : "Registrar candidata"}
           </button>
@@ -1268,6 +1342,7 @@ export default function App() {
             fecha:     new Date(r.created_at + "Z").toLocaleDateString("es-PE") + " " +
                        new Date(r.created_at + "Z").toLocaleTimeString("es-PE",{hour:"2-digit",minute:"2-digit",hour12:false}),
             tipo:      r.aprobado_exportacion ? "cat1" : "cat2",
+            modelo:    r.modelo_version,
           })));
         }
       }).catch(() => {});
