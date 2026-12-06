@@ -1,10 +1,4 @@
-"""
-Sprint 2 del Product Backlog Base (Tabla 20) del informe de tesis:
-HU003, HU006, HU013.
-
-Un test por historia de usuario (o por sub-comportamiento relevante de esa
-historia), como evidencia de trazabilidad Sprint -> HU -> código.
-"""
+"""Sprint 2: HU003, HU006, HU013."""
 
 import pytest
 from fastapi import HTTPException

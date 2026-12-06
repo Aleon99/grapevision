@@ -10,7 +10,7 @@ RUN apt-get update && apt-get install -y \
 
 WORKDIR /app
 
-# Torch CPU-only: Cloud Run no tiene GPU, y el wheel con CUDA pesa varios GB de más
+# PyTorch solo CPU (Cloud Run no usa GPU)
 RUN pip install --no-cache-dir torch==2.6.0 torchvision==0.21.0 --index-url https://download.pytorch.org/whl/cpu
 
 COPY requirements.txt .

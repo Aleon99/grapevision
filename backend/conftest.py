@@ -8,9 +8,7 @@ import pytest
 
 @pytest.fixture(autouse=True)
 def _default_auth_override():
-    """Los endpoints protegidos (HU012/HU013/HU015/HU016) requieren un usuario autenticado.
-    Por defecto simulamos un supervisor válido para no tener que loguearse en cada test
-    existente; los tests que SÍ quieren probar el rechazo por rol lo sobreescriben ellos mismos."""
+    """Simula un supervisor autenticado; los tests de permisos lo sobreescriben."""
     import main
     main.app.dependency_overrides[main.get_current_user] = lambda: {"username": "supervisor_test", "rol": "supervisor"}
     yield

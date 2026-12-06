@@ -1,4 +1,4 @@
-# GrapeVision — AGROEXPORT S.A.
+# GrapeVision - AGROEXPORT S.A.
 
 Sistema de clasificación de uva de mesa con YOLOv8 (demo).
 Stack: React 19 + Vite · FastAPI · PostgreSQL (Supabase) · Google Cloud Storage
@@ -34,66 +34,63 @@ pytest
 ```
 
 Cubren la lógica de negocio sin depender de Supabase ni de una GPU:
-- `tests/test_validacion.py` — formato/tamaño/integridad de la imagen subida
-- `tests/test_clasificacion.py` — construcción del resultado (CAT1/CAT2/indeterminado) y las dos rutas de `clasificar_imagen` (YOLO real simulado con un modelo falso, y el fallback sin YOLO)
-- `tests/test_stats.py` — cálculo de la precisión preliminar y de los defectos del dashboard (`/validaciones/stats`, `/clasificaciones/stats`), con la base de datos simulada (`unittest.mock`)
-- `tests/test_api.py` — endpoints con `TestClient` de FastAPI
-- `tests/test_sprint1.py`, `tests/test_sprint2.py`, `tests/test_sprint3.py`, `tests/test_sprint4.py` — **pruebas de aceptación agrupadas por sprint** (uno por historia de usuario), trazando qué HU del Product Backlog quedó cubierta por cada sprint; para correr solo las de un sprint: `pytest tests/test_sprint1.py`
+- `tests/test_validacion.py`: formato/tamaño/integridad de la imagen subida
+- `tests/test_clasificacion.py`: construcción del resultado (CAT1/CAT2/indeterminado) y clasificación con YOLO simulado y sin YOLO
+- `tests/test_stats.py`: precisión preliminar y defectos del dashboard, con la base de datos simulada
+- `tests/test_api.py`: endpoints con `TestClient` de FastAPI
+- `tests/test_sprint1.py` a `tests/test_sprint4.py`: pruebas de aceptación por sprint, con al menos un test por historia de usuario. Para correr un solo sprint: `pytest tests/test_sprint1.py`
 
-> La asignación de HU a cada sprint en `tests/test_sprint*.py` viene del Product Backlog Base (Tabla 20) del informe de tesis. El Sprint 4 (HU011, HU012, HU015, HU016) se implementó con alcance acotado: autenticación simple (2 cuentas fijas), dashboard avanzado con filtros, exportación CSV, observaciones con autor, y un registro versionado del modelo sin pipeline de reentrenamiento automatizado.
+Sin `backend/.env` aparece el aviso "Error conectando a Supabase"; no afecta a las pruebas.
 
-Al importar `main.py` vas a ver un aviso de "Error conectando a Supabase" si no tienes `backend/.env` configurado — es inofensivo, ningún test depende de la base de datos real.
-
-La salida usa `pytest-spec` (configurado en `pytest.ini`): cada test se muestra agrupado por archivo con un ✓ y la oración completa de su docstring en vez del nombre de la función — pensado para que la captura sea legible en un informe.
+La salida usa `pytest-spec` (ver `pytest.ini`), que muestra cada test con su descripción.
 
 ---
 
-## Despliegue GRATUITO en internet
+## Despliegue
 
-### Opción A — Railway (recomendado, más fácil)
+El backend no se compila: es una API en Python que se despliega como **contenedor Docker**. El artefacto de despliegue del backend es [`backend/Dockerfile`](backend/Dockerfile), que construye una imagen con Python 3.11, PyTorch CPU, las dependencias de `requirements.txt` y el modelo `best.pt`, y arranca la API con `uvicorn` en el puerto 8000.
 
-1. Crea cuenta en https://railway.app (gratis, no pide tarjeta)
-2. Instala Railway CLI: `npm install -g @railway/cli`
-3. En la carpeta `backend/`:
-   ```bash
-   railway login
-   railway init        # nombre: grapevision-api
-   railway up
-   ```
-4. Copia la URL pública que Railway asigna (ej: https://grapevision-api.up.railway.app)
+El frontend sí se compila: `npm run build` genera en `frontend/dist/` los archivos estáticos que se publican en Vercel.
 
-5. En la carpeta `frontend/`, crea `.env.production`:
-   ```
-   VITE_API_URL=https://TU-URL.up.railway.app
-   ```
-6. Sube el frontend a **Vercel** (gratis):
-   ```bash
-   npm install -g vercel
-   vercel          # sigue los pasos, detecta Vite automáticamente
-   ```
+| Componente | Artefacto de despliegue | Cómo se genera |
+|---|---|---|
+| Backend (FastAPI + YOLO) | Imagen Docker | `backend/Dockerfile` |
+| Frontend (React + Vite) | Build estático | `npm run build` → `frontend/dist/` |
 
-### Opción B — Render (backend) + Vercel (frontend)
+### Backend con Docker (local)
 
-**Backend en Render:**
-1. https://render.com → New → Web Service → conecta tu repo de GitHub
-2. Build command: `pip install -r requirements.txt`
-3. Start command: `uvicorn main:app --host 0.0.0.0 --port $PORT`
-4. Plan: Free (750h/mes gratis)
-5. Copia tu URL pública (ej: https://grapevision.onrender.com)
+```bash
+cd backend
+docker build -t grapevision-api .
+docker run -p 8000:8000 --env-file .env grapevision-api
+```
 
-**Frontend en Vercel:**
-1. Sube el proyecto a GitHub
-2. https://vercel.com → Import Project → selecciona la carpeta `frontend`
-3. En Environment Variables añade:
-   `VITE_API_URL = https://TU-URL.onrender.com`
-4. Deploy → en 2 minutos tienes URL pública gratis
+La API queda en http://localhost:8000 (documentación en `/docs`). El archivo `.env` contiene las credenciales de Supabase y Cloud Storage y no se incluye en el repositorio.
 
-### Opción C — Todo en un solo servicio (Replit, más simple para demo)
+### Backend en Google Cloud Run (producción)
 
-1. https://replit.com → Create Repl → Upload folder
-2. Sube toda la carpeta del proyecto
-3. Configura el run command: `uvicorn backend.main:app --host 0.0.0.0 --port 8000`
-4. El frontend sirve los archivos estáticos desde FastAPI (añadir StaticFiles)
+Se puede construir la imagen en la nube sin instalar Docker localmente:
+
+```bash
+cd backend
+gcloud builds submit --tag gcr.io/<PROJECT_ID>/grapevision-api
+gcloud run deploy grapevision-api \
+  --image gcr.io/<PROJECT_ID>/grapevision-api \
+  --port 8000 --allow-unauthenticated \
+  --region <REGION>
+```
+
+Las variables de entorno del `.env` se configuran en el servicio de Cloud Run (`--set-env-vars` o desde la consola).
+
+### Frontend en Vercel
+
+```bash
+cd frontend
+npm install
+npm run build      # genera frontend/dist/
+```
+
+En Vercel se importa la carpeta `frontend` y se configura la variable `VITE_API_URL` con la URL del backend en Cloud Run.
 
 ---
 
@@ -101,16 +98,16 @@ La salida usa `pytest-spec` (configurado en `pytest.ini`): cada test se muestra 
 
 | Variable    | Descripción                   | Default              |
 |-------------|-------------------------------|----------------------|
-| DATABASE_URL| Cadena de conexión PostgreSQL (Supabase) | — (requerida) |
+| DATABASE_URL| Cadena de conexión PostgreSQL (Supabase) | (requerida) |
 | JWT_SECRET  | Clave de firma de los tokens de login (Sprint 4) | valor de desarrollo, **cambiar en producción** |
 | GCS_BUCKET  | Bucket de Cloud Storage para las imágenes | grapevision-502317-imagenes |
 | VITE_API_URL| URL del backend desde React   | http://localhost:8000|
 
 ---
 
-## Credenciales de demo (Sprint 4 — login)
+## Credenciales de demo
 
-El Sprint 4 agregó autenticación real con 2 cuentas fijas, sembradas automáticamente la primera vez que corre `init_db()`:
+Se crean automáticamente la primera vez que se ejecuta `init_db()`:
 
 | Usuario       | Contraseña        | Rol         |
 |---------------|--------------------|-------------|
@@ -133,7 +130,7 @@ Solo el rol `supervisor` puede exportar resultados (HU012) y registrar/activar v
 | GET    | /clasificaciones              | Listar historial                                     |
 | GET    | /clasificaciones/stats        | Estadísticas CAT1/CAT2 y defectos (HU009)            |
 | GET    | /clasificaciones/revision     | Historial filtrable por estado/lote/fecha (HU010)    |
-| GET    | /clasificaciones/exportar     | Exportar CSV filtrado (HU012, solo supervisor)       |
+| GET    | /clasificaciones/exportar     | Exportar a Excel con filtros (HU012, solo supervisor) |
 | POST   | /validaciones/feedback        | Registrar validación del supervisor (HU013/HU015, solo supervisor) |
 | GET    | /validaciones/stats           | Precisión preliminar global (HU014)                  |
 | GET    | /validaciones/stats/avanzado  | Precisión preliminar filtrable por campaña/lote/periodo (HU011) |

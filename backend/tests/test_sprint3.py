@@ -1,10 +1,4 @@
-"""
-Sprint 3 del Product Backlog Base (Tabla 20) del informe de tesis:
-HU009, HU010, HU014.
-
-Un test por historia de usuario (o por sub-comportamiento relevante de esa
-historia), como evidencia de trazabilidad Sprint -> HU -> código.
-"""
+"""Sprint 3: HU009, HU010, HU014."""
 
 from fastapi.testclient import TestClient
 

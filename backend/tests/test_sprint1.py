@@ -1,10 +1,4 @@
-"""
-Sprint 1 (MVP) del Product Backlog Base (Tabla 20) del informe de tesis:
-HU001, HU002, HU004, HU005, HU007, HU008.
-
-Un test por historia de usuario (o por sub-comportamiento relevante de esa
-historia), como evidencia de trazabilidad Sprint -> HU -> código.
-"""
+"""Sprint 1 (MVP): HU001, HU002, HU004, HU005, HU007, HU008."""
 
 import psycopg2
 from fastapi.testclient import TestClient
@@ -36,7 +30,7 @@ def test_hu001_registra_la_informacion_del_lote_y_queda_disponible_para_consulta
 
 
 def test_hu001_no_permite_registrar_dos_lotes_con_el_mismo_lote_id(monkeypatch):
-    """HU001: el lote_id debe ser único — intentar registrar uno repetido devuelve un error claro (409), no un 500."""
+    """HU001: el lote_id debe ser único: intentar registrar uno repetido devuelve un error claro (409), no un 500."""
     fake_cursor = mock_db_sequence(monkeypatch, main)
     fake_cursor.execute.side_effect = psycopg2.errors.UniqueViolation(
         "duplicate key value violates unique constraint \"lotes_lote_id_unique\""
@@ -73,7 +67,6 @@ def test_hu004_almacena_la_imagen_en_la_nube_y_su_url_queda_vinculada_a_la_clasi
 
     resultado = main.clasificar_imagen(jpeg_bytes(), "image/jpeg")
 
-    # Se subió exactamente un archivo al bucket, con el content-type correcto
     assert len(fake_gcs.bucket_obj.blobs) == 1
     blob_subido = next(iter(fake_gcs.bucket_obj.blobs.values()))
     assert blob_subido.content_type == "image/jpeg"
@@ -81,7 +74,6 @@ def test_hu004_almacena_la_imagen_en_la_nube_y_su_url_queda_vinculada_a_la_clasi
         "https://storage.googleapis.com/grapevision-test-bucket/clasificaciones/"
     )
 
-    # La URL de la imagen queda persistida junto con la clasificación
     fake_cursor = mock_db_sequence(monkeypatch, main, fetchone_side_effect=[{"id": 10}])
     resp_guardar = client.post("/clasificaciones", params={
         "lote_id": "L-2026-001", "variedad": "Timpson", "categoria": "Categoría 1",
@@ -117,7 +109,7 @@ def test_hu007_muestra_el_porcentaje_de_confianza_de_la_clasificacion(monkeypatc
 
 
 def test_hu008_reprocesa_la_imagen_cuando_la_deteccion_no_es_confiable(monkeypatch):
-    """HU008: si la confianza de la detección es menor al mínimo aceptado, no se fuerza CAT1/CAT2 — queda indeterminada para reprocesarse."""
+    """HU008: si la confianza de la detección es menor al mínimo aceptado, no se fuerza CAT1/CAT2 y queda indeterminada para reprocesarse."""
     monkeypatch.setattr(main, "YOLO_AVAILABLE", True)
     monkeypatch.setattr(main, "yolo_model", FakeYoloModel(FakeBoxes(conf=[0.3], cls=[0], xyxy=[[0, 0, 10, 10]])))
 

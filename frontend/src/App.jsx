@@ -488,7 +488,7 @@ function CapturaImagen({ loteInicial, onEnviar, onNuevoLote }) {
             )}
             {imgAnotada && (
               <div style={{ background:S.infoFondo, borderRadius:8, padding:"10px 14px", fontSize:13, color:S.infoTxt }}>
-                ✓ Detección completada — redirigiendo al resultado...
+                ✓ Detección completada. Redirigiendo al resultado...
               </div>
             )}
           </>
@@ -1149,7 +1149,7 @@ function VersionesModelo({ auth }) {
       <h2 style={{ margin:"0 0 20px", fontSize:20, fontWeight:700, color:S.gris1 }}>Versiones del Modelo</h2>
       <div style={{ display:"flex", flexDirection:"column", gap:16 }}>
         <div style={{ background:S.infoFondo, borderRadius:8, padding:"12px 14px", fontSize:13, color:S.infoTxt }}>
-          ℹ Registrar o activar una versión es solo un cambio de metadata trazable — no reemplaza el modelo
+          ℹ Registrar o activar una versión es solo un cambio de metadata trazable; no reemplaza el modelo
           que corre en producción, por eso nunca afecta la clasificación en curso.
         </div>
 

@@ -45,11 +45,11 @@ except Exception as e:
     YOLO_AVAILABLE = False
     print(f"⚠️  YOLOv8 no disponible: {e}")
 
-# ── SUPABASE (PostgreSQL) ─────────────────────────────────────────────────────
+# Base de datos
 import psycopg2
 from psycopg2.extras import RealDictCursor
 
-DATABASE_URL = os.environ.get("DATABASE_URL")  # se configura en Cloud Run
+DATABASE_URL = os.environ.get("DATABASE_URL")
 
 def get_db():
     conn = psycopg2.connect(DATABASE_URL, cursor_factory=RealDictCursor)
@@ -133,8 +133,7 @@ def init_db():
     """)
     conn.commit()
 
-    # Seed de cuentas demo (idempotente) — HU012/HU015 necesitan usuarios reales para
-    # verificar autorización y autoría, no solo el selector de rol del frontend.
+    # Usuarios iniciales
     cur.execute("SELECT COUNT(*) as n FROM usuarios")
     if cur.fetchone()["n"] == 0:
         for username, password, rol, nombre in [
@@ -146,8 +145,7 @@ def init_db():
                 ON CONFLICT (username) DO NOTHING""", (username, pw_hash, rol, nombre))
         conn.commit()
 
-    # Seed de la versión de modelo actualmente activa (best.pt en producción), para
-    # tener una base real contra la cual comparar futuras versiones candidatas.
+    # Versión inicial del modelo (best.pt)
     cur.execute("SELECT COUNT(*) as n FROM modelo_versiones")
     if cur.fetchone()["n"] == 0:
         cur.execute("""INSERT INTO modelo_versiones
@@ -168,11 +166,9 @@ try:
 except Exception as e:
     print(f"⚠️  Error conectando a Supabase: {e}")
 
-# ── APP ───────────────────────────────────────────────────────────────────────
 app = FastAPI(title="GrapeVision API", version="1.0.0")
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
 
-# ── PYDANTIC ──────────────────────────────────────────────────────────────────
 class LoteIn(BaseModel):
     lote_id: str; fundo: str; variedad: str; campana: str; fecha: str
     perfil: Optional[str] = "operario"
@@ -195,7 +191,7 @@ class ModeloVersionIn(BaseModel):
     map50_95_pct: float
     notas: Optional[str] = ""
 
-# ── AUTENTICACIÓN (HU012/HU015) ─────────────────────────────────────────────────
+# Autenticación
 def get_current_user(authorization: str = Header(None)):
     if not authorization or not authorization.startswith("Bearer "):
         raise HTTPException(401, "Token de autenticación requerido.")
@@ -219,7 +215,6 @@ def require_role(rol_requerido: str):
         return current_user
     return dependency
 
-# ── CONSTANTES ────────────────────────────────────────────────────────────────
 CRITERIOS = {
     "cat1": ["Color: Verde claro uniforme","Tamaño de baya: Grande","Compactación: Óptima","Pedicelo: Fresco"],
     "cat2": ["Ligeras manchas superficiales","Variación de color leve","Tamaño de baya: Medio","Pedicelo con leve deshidratación"],
@@ -238,7 +233,7 @@ DEFECTOS = {
 }
 BOX_COLORS = {"cat1":(46,125,79), "cat2":(39,104,208), "indeterminado":(117,117,117)}
 
-# ── VALIDACIÓN DE IMAGEN (HU003) ────────────────────────────────────────────────
+# Validación de imagen (HU003)
 FORMATOS_PERMITIDOS = {"image/jpeg", "image/png"}
 TAMANO_MAXIMO_MB = 10
 CONFIANZA_MINIMA = 0.5
@@ -255,10 +250,6 @@ def validar_imagen(contents: bytes, content_type: str):
             raise HTTPException(400, "El archivo no es una imagen válida o está corrupto.")
 
 def _comprimir_para_subida(image_bytes: bytes, content_type: str, max_lado: int = 1600) -> tuple:
-    """Reescala a un lado máximo razonable para web/móvil y recomprime a JPEG.
-    Las fotos de cámara (varios MB, miles de px) se usaban tal cual como miniatura de
-    48x48 en la Cola de Revisión, lo que saturaba las conexiones del navegador y dejaba
-    varias filas "pendiente" hasta que el resto de descargas liberaba ancho de banda."""
     if not PIL_AVAILABLE:
         return image_bytes, content_type
     try:
@@ -271,9 +262,8 @@ def _comprimir_para_subida(image_bytes: bytes, content_type: str, max_lado: int 
     except Exception:
         return image_bytes, content_type
 
-# ── ALMACENAMIENTO DE IMÁGENES (Cloud Storage) ─────────────────────────────────
+# Almacenamiento en Cloud Storage
 def subir_imagen(image_bytes: bytes, content_type: str) -> str:
-    """Sube la imagen (recomprimida a un tamaño razonable) a Cloud Storage y devuelve su URL pública. Devuelve "" si Storage no está disponible o falla la subida."""
     if not GCS_AVAILABLE:
         return ""
     try:
@@ -288,7 +278,6 @@ def subir_imagen(image_bytes: bytes, content_type: str) -> str:
         print(f"⚠️  Error subiendo imagen a Cloud Storage: {e}")
         return ""
 
-# ── DIBUJAR BOX ───────────────────────────────────────────────────────────────
 def dibujar_box(image_bytes: bytes, boxes_data: list, categoria: str, confianza: float):
     if not CV2_AVAILABLE: return None
     try:
@@ -339,7 +328,7 @@ def dibujar_box_sintetico(image_bytes: bytes, categoria: str, confianza: float):
         return dibujar_box(buf.getvalue(),[[px,py,w-px,h-py]],categoria,confianza)
     except: return None
 
-# ── CLASIFICACIÓN ─────────────────────────────────────────────────────────────
+# Clasificación
 def clasificar_imagen(image_bytes: bytes, content_type: str = "image/jpeg") -> dict:
     if YOLO_AVAILABLE:
         try:
@@ -417,7 +406,7 @@ def _build_result_indeterminado(confianza=None, imagen_anotada=None):
         "mensaje": "No se pudo determinar la categoría con suficiente confianza. Vuelve a intentarlo o usa otra imagen.",
     }
 
-# ── ENDPOINTS ─────────────────────────────────────────────────────────────────
+# Endpoints
 @app.get("/health")
 def health():
     return {"status":"ok","yolo":YOLO_AVAILABLE,"opencv":CV2_AVAILABLE}
@@ -492,7 +481,7 @@ def listar_clasificaciones(limit:int=50):
 
 @app.get("/clasificaciones/stats")
 def stats_clasificaciones():
-    """HU009: resumen de resultados para el dashboard del operario — categorías y defectos."""
+    """HU009: resumen de categorías y defectos para el dashboard del operario."""
     conn = get_db(); cur = conn.cursor()
     cur.execute("SELECT COUNT(*) as total FROM clasificaciones WHERE perfil='operario'")
     total = cur.fetchone()["total"]
@@ -504,8 +493,7 @@ def stats_clasificaciones():
     cat1_pct = round((cat1/total*100),1) if total>0 else 0
     cat2_pct = round((cat2/total*100),1) if total>0 else 0
 
-    # Los defectos se derivan de la categoría: el modelo clasifica CAT1/CAT2,
-    # no detecta tipos de defecto de forma independiente (ver DEFECTOS).
+    # El modelo solo clasifica CAT1/CAT2; los defectos se infieren de la categoría.
     defectos = [
         {"nombre": "Mancha leve", "detectados": cat2},
         {"nombre": "Variación de color", "detectados": cat2},
@@ -518,7 +506,7 @@ def stats_clasificaciones():
 
 @app.get("/clasificaciones/revision")
 def listar_para_revision(estado:str="todas", fecha_desde:str="", fecha_hasta:str="", lote_id:str="", limit:int=50):
-    """HU010: historial de clasificaciones con su estado de comparación (coincidencia/discrepancia/pendiente)."""
+    """HU010: historial de clasificaciones con su estado de validación."""
     condiciones = ["c.perfil = 'operario'"]
     params = []
     if fecha_desde:
@@ -560,7 +548,7 @@ def listar_para_revision(estado:str="todas", fecha_desde:str="", fecha_hasta:str
         result.append(d)
     return result
 
-# ── FEEDBACK SUPERVISOR (HU013/HU015) ───────────────────────────────────────────
+# Validación del supervisor (HU013/HU015)
 @app.post("/validaciones/feedback", status_code=201)
 def guardar_feedback(data: FeedbackIn, current_user: dict = Depends(require_role("supervisor"))):
     conn = get_db(); cur = conn.cursor()
@@ -587,7 +575,7 @@ def guardar_feedback(data: FeedbackIn, current_user: dict = Depends(require_role
 
 @app.get("/validaciones/stats")
 def stats_validaciones():
-    """HU014: precisión preliminar = coincidencias / comparaciones válidas (excluye pendientes)."""
+    """HU014: precisión preliminar = coincidencias / comparaciones válidas."""
     conn = get_db(); cur = conn.cursor()
     cur.execute("SELECT COUNT(*) as total FROM clasificaciones WHERE perfil='operario'")
     total = cur.fetchone()["total"]
@@ -619,14 +607,12 @@ def stats_validaciones():
 
 @app.get("/validaciones/stats/avanzado")
 def stats_validaciones_avanzado(campana:str="", lote_id:str="", fecha_desde:str="", fecha_hasta:str=""):
-    """HU011: dashboard avanzado de métricas, filtrable por campaña, lote y periodo (fecha)."""
+    """HU011: métricas filtradas por campaña, lote y periodo."""
     condiciones = ["c.perfil='operario'"]
     params = []
     if lote_id:
         condiciones.append("c.lote_id = %s"); params.append(lote_id)
     if campana:
-        # Subconsulta en vez de JOIN: lotes.lote_id no es único (hay lotes duplicados
-        # en producción), y un JOIN directo multiplicaría las clasificaciones de ese lote.
         condiciones.append("c.lote_id IN (SELECT lote_id FROM lotes WHERE campana = %s)"); params.append(campana)
     if fecha_desde:
         condiciones.append("c.fecha_inspeccion >= %s"); params.append(fecha_desde)
@@ -668,9 +654,9 @@ def stats_validaciones_avanzado(campana:str="", lote_id:str="", fecha_desde:str=
             "tiene_datos":tiene_datos,
             "filtros":{"campana":campana,"lote_id":lote_id,"fecha_desde":fecha_desde,"fecha_hasta":fecha_hasta}}
 
-# ── EXPORTACIÓN (HU012) ─────────────────────────────────────────────────────────
+# Exportación (HU012)
 def _texto_seguro(valor):
-    """Antepone un apóstrofo a cualquier texto que empiece como fórmula (=, +, -, @) para evitar inyección de fórmulas en Excel."""
+    """Evita la inyección de fórmulas en Excel."""
     s = "" if valor is None else str(valor)
     if s and s[0] in ("=", "+", "-", "@"):
         return "'" + s
@@ -679,7 +665,7 @@ def _texto_seguro(valor):
 @app.get("/clasificaciones/exportar")
 def exportar_clasificaciones(estado:str="todas", fecha_desde:str="", fecha_hasta:str="",
     lote_id:str="", campana:str="", current_user: dict = Depends(require_role("supervisor"))):
-    """HU012: exporta a Excel las clasificaciones filtradas por periodo/campaña/lote, restringido a supervisores."""
+    """HU012: exporta a Excel las clasificaciones filtradas (solo supervisor)."""
     condiciones = ["c.perfil = 'operario'"]
     params = []
     if fecha_desde:
@@ -733,10 +719,10 @@ def exportar_clasificaciones(estado:str="todas", fecha_desde:str="", fecha_hasta
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         headers={"Content-Disposition": "attachment; filename=clasificaciones.xlsx"})
 
-# ── VERSIONES DEL MODELO (HU016) ────────────────────────────────────────────────
+# Versiones del modelo (HU016)
 @app.post("/modelo/versiones", status_code=201)
 def registrar_version_modelo(data: ModeloVersionIn, current_user: dict = Depends(require_role("supervisor"))):
-    """HU016: registra una versión candidata del modelo y la contrasta contra la versión activa (sin reentrenar)."""
+    """HU016: registra una versión candidata y la compara con la versión activa."""
     conn = get_db(); cur = conn.cursor()
     cur.execute("SELECT map50_95_pct FROM modelo_versiones WHERE estado='activo' ORDER BY id DESC LIMIT 1")
     activa = cur.fetchone()
@@ -768,8 +754,7 @@ def listar_versiones_modelo():
 
 @app.post("/modelo/versiones/{version_id}/activar")
 def activar_version_modelo(version_id: int, current_user: dict = Depends(require_role("supervisor"))):
-    """HU016: activa una versión; activar una versión anterior sirve como mecanismo de reversión.
-    No reemplaza el best.pt que corre en producción — por eso nunca afecta la API de clasificación."""
+    """HU016: activa una versión (también sirve para revertir). No reemplaza best.pt."""
     conn = get_db(); cur = conn.cursor()
     cur.execute("SELECT id FROM modelo_versiones WHERE id=%s", (version_id,))
     if not cur.fetchone():

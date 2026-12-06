@@ -1,14 +1,4 @@
-"""
-Sprint 4 del Product Backlog refinado (documento de tesis actualizado, feedback
-del asesor): HU011, HU012, HU015, HU016.
-
-Todo este sprint depende de autenticación real (login con roles validados en el
-backend), ya que HU012 y HU015 exigen rechazar usuarios no autorizados y
-vincular cada observación a un autor — algo que no existía hasta este sprint.
-
-Un test por historia de usuario (o por sub-comportamiento relevante de esa
-historia), como evidencia de trazabilidad Sprint -> HU -> código.
-"""
+"""Sprint 4: HU011, HU012, HU015, HU016."""
 
 import io
 
@@ -122,7 +112,7 @@ def test_hu016_una_version_candidata_mejor_que_la_activa_se_marca_como_mejora(mo
     ])
     resp = client.post("/modelo/versiones", json={
         "nombre_version": "yolov8n-v2-candidata",
-        "dataset_manifiesto": "40 imagenes nuevas con discrepancias del Sprint 3",
+        "dataset_manifiesto": "Imágenes nuevas con discrepancias del Sprint 3",
         "precision_pct": 90.0, "recall_pct": 99.5, "map50_pct": 99.6, "map50_95_pct": 90.0,
         "notas": "Prueba de regresion pendiente",
     })

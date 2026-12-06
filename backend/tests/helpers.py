@@ -12,8 +12,6 @@ def jpeg_bytes(size=(50, 50), color=(200, 50, 50)):
     return buf.getvalue()
 
 
-# ── Dobles de prueba para simular una predicción de YOLOv8 sin cargar el modelo real ──
-
 class FakeTensor:
     def __init__(self, arr):
         self._arr = np.array(arr)
@@ -68,8 +66,6 @@ def mock_db_sequence(monkeypatch, main, fetchone_side_effect=None, fetchall_retu
     monkeypatch.setattr(main, "get_db", lambda: fake_conn)
     return fake_cursor
 
-
-# ── Dobles de prueba para simular Cloud Storage sin credenciales reales ──
 
 class FakeGcsBlob:
     def __init__(self):

@@ -12,8 +12,6 @@ def _mock_db(monkeypatch, fetchone_side_effect):
     return fake_cursor
 
 
-# ── /clasificaciones/stats (HU009) ──────────────────────────────────────────
-
 def test_stats_clasificaciones_calcula_porcentajes_y_defectos(monkeypatch):
     """El dashboard del operario recibe el total, el % de CAT1/CAT2 y el conteo de defectos (derivado de CAT2)."""
     _mock_db(monkeypatch, fetchone_side_effect=[{"total": 10}, {"cat1": 7}])
@@ -21,7 +19,7 @@ def test_stats_clasificaciones_calcula_porcentajes_y_defectos(monkeypatch):
     assert resultado["total"] == 10
     assert resultado["cat1_pct"] == 70.0
     assert resultado["cat2_pct"] == 30.0
-    assert resultado["defectos"][0]["detectados"] == 3  # cat2 = 10 - 7
+    assert resultado["defectos"][0]["detectados"] == 3
 
 
 def test_stats_clasificaciones_sin_datos_no_divide_entre_cero(monkeypatch):
@@ -31,8 +29,6 @@ def test_stats_clasificaciones_sin_datos_no_divide_entre_cero(monkeypatch):
     assert resultado["cat1_pct"] == 0
     assert resultado["cat2_pct"] == 0
 
-
-# ── /validaciones/stats: precisión preliminar (HU014) ───────────────────────
 
 def test_stats_validaciones_calcula_precision_preliminar(monkeypatch):
     """La precisión preliminar y la tasa de discrepancias se calculan solo sobre comparaciones válidas."""
@@ -49,14 +45,13 @@ def test_stats_validaciones_calcula_precision_preliminar(monkeypatch):
 
 def test_stats_validaciones_excluye_pendientes_del_calculo(monkeypatch):
     """Las clasificaciones sin validación todavía (pendientes) no distorsionan el porcentaje."""
-    # 20 clasificaciones en total, pero solo 20 tienen comparación válida (el resto, 5, están pendientes)
     _mock_db(monkeypatch, fetchone_side_effect=[
         {"total": 25},
         {"validas": 20, "coincidencias": 16, "discrepancias": 4},
     ])
     resultado = main.stats_validaciones()
     assert resultado["pendientes"] == 5
-    assert resultado["precision_preliminar_pct"] == 80.0  # no se diluye con los 5 pendientes
+    assert resultado["precision_preliminar_pct"] == 80.0
 
 
 def test_stats_validaciones_sin_comparaciones_no_reporta_porcentaje(monkeypatch):

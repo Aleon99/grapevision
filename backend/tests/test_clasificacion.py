@@ -2,8 +2,6 @@ import main
 from helpers import FakeBoxes, FakeYoloModel, jpeg_bytes
 
 
-# ── _build_result / _build_result_indeterminado ────────────────────────────
-
 def test_build_result_cat1_aprobado_para_exportacion():
     """Una clasificación CAT1 queda marcada como apta para exportación."""
     r = main._build_result("Timpson", "cat1", 0.95)
@@ -37,8 +35,6 @@ def test_build_result_indeterminado_con_confianza_baja():
     assert r["confianza_pct"] == "32.0 %"
 
 
-# ── clasificar_imagen: fallback mock (sin YOLO disponible) ─────────────────
-
 def test_clasificar_mock_cat1_por_diferencia_de_color(monkeypatch):
     """Sin YOLO disponible, una imagen con tono rojizo dominante cae en CAT1."""
     monkeypatch.setattr(main, "YOLO_AVAILABLE", False)
@@ -53,11 +49,6 @@ def test_clasificar_mock_cat2_cuando_color_es_uniforme(monkeypatch):
     resultado = main.clasificar_imagen(jpeg_bytes(color=(150, 150, 150)))  # |r-g| ~ 0
     assert resultado["categoria_key"] == "cat2"
 
-
-# ── clasificar_imagen: camino real de YOLO (modelo simulado) ───────────────
-#
-# FakeBoxes/FakeYoloModel (definidos en tests/helpers.py) imitan la forma mínima
-# del objeto Results de ultralytics, para no tener que cargar best.pt en los tests.
 
 
 def test_clasificar_yolo_baja_confianza_es_indeterminado(monkeypatch):
